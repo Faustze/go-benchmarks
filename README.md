@@ -66,3 +66,11 @@ Generator dependencies live in `vendor/`. Run `go mod vendor` after `go get`.
 - A single run is not a measurement: the number of runs and warm-up runs is recorded in the methodology.
 - The mean is not used as the main metric, only the median, minimum and maximum.
 - Numbers are compared only within the same environment.
+
+## Article and experiment acceptance
+
+- Public main and the site contain finished, reviewed experiments and articles, not editorial drafts, internal prompts or unverified results. Technical issues may describe planned work. Keep private editorial work outside this repository.
+- Write for beginners and experienced Go developers: explain the problem and essential concepts first, then code, internals, methodology and advanced details. Use the existing 001 article as a structural reference.
+- Every article ends with a glossary covering all potentially unfamiliar terms, acronyms, tools and metrics, including those in charts and code. Use stable anchors (e.g. g-websocket) and link first mentions. Explain terms in plain language without circular definitions.
+- Include runnable code, correctness tests, pinned dependencies, reproducible commands, environment, hypothesis, raw sanitized evidence, data.json and charts with units and variability. Explain what each metric measures, why it matters, what it cannot prove, and where the technique is useful or unnecessary. Distinguish upstream results from local results and microbenchmarks from load tests.
+- Before publication verify code/tests, report consistency, site build, glossary links, chart fallback, and absence of secrets or private paths. No invented numbers or screenshots. Preserve the existing measurement rules above.
