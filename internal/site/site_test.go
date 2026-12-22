@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Faustze/go-benchmarks/internal/translate"
 )
 
 func write(t *testing.T, root, path, s string) {
@@ -98,6 +100,13 @@ func TestBuild(t *testing.T) {
 	if !strings.Contains(fb, "Только русский") || !strings.Contains(fb, "[ru:/002-b/][en:/en/002-b/]") {
 		t.Errorf("страница-замена перевода: %s", fb)
 	}
+	if !strings.Contains(fb, `canonical" href="https://go.suvorovartem.ru/002-b/">`) || strings.Contains(fb, "hreflang=") {
+		t.Errorf("SEO fallback /en/002-b/: %s", fb)
+	}
+	fallbackHome := read(t, filepath.Join(out, "en", "index.html"))
+	if !strings.Contains(fallbackHome, `canonical" href="https://go.suvorovartem.ru/">`) || strings.Contains(fallbackHome, "hreflang=") {
+		t.Errorf("SEO fallback home: %s", fallbackHome)
+	}
 	if css := read(t, filepath.Join(out, "assets", "site.css")); css != ".a{}\n.b{}\nbody{}\n" {
 		t.Errorf("site.css = %q", css)
 	}
@@ -132,7 +141,8 @@ func TestBuild(t *testing.T) {
 
 func TestManualTranslationSEO(t *testing.T) {
 	root := fixture(t)
-	write(t, root, "articles/001-a/index.en.md", "+++\ntitle = \"Pointer\"\ntranslation = \"manual\"\n+++\n\ntext\n")
+	source := []byte("+++\ntitle = \"Указатель <b>\"\n+++\n\n## Раздел\n\nмедиана {{< num \"timer.a.green.mark_clock_ms\" ms >}}\n")
+	write(t, root, "articles/001-a/index.en.md", "+++\ntitle = \"Pointer\"\ntranslation = \"manual\"\nsource_hash = \""+translate.Hash(source)+"\"\n+++\n\ntext\n")
 	out := filepath.Join(root, "public")
 	if err := Build(Config{Root: root, Out: out}); err != nil {
 		t.Fatal(err)
@@ -147,6 +157,22 @@ func TestManualTranslationSEO(t *testing.T) {
 	}
 	if !strings.Contains(read(t, filepath.Join(out, "sitemap.xml")), "https://go.suvorovartem.ru/en/001-a/") {
 		t.Error("manual translation missing from sitemap")
+	}
+}
+
+func TestStaleManualTranslationSEO(t *testing.T) {
+	root := fixture(t)
+	write(t, root, "articles/001-a/index.en.md", "+++\ntitle = \"Pointer\"\ntranslation = \"manual\"\nsource_hash = \"outdated\"\n+++\n\ntext\n")
+	out := filepath.Join(root, "public")
+	if err := Build(Config{Root: root, Out: out}); err != nil {
+		t.Fatal(err)
+	}
+	en := read(t, filepath.Join(out, "en", "001-a", "index.html"))
+	if !strings.Contains(en, `canonical" href="https://go.suvorovartem.ru/001-a/">`) || strings.Contains(en, "hreflang=") {
+		t.Errorf("stale manual translation SEO: %s", en)
+	}
+	if strings.Contains(read(t, filepath.Join(out, "sitemap.xml")), "/en/001-a/") {
+		t.Error("stale manual translation included in sitemap")
 	}
 }
 

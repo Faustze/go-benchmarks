@@ -123,7 +123,15 @@ func Build(cfg Config) error {
 		if seo[p.Slug] == nil {
 			seo[p.Slug] = map[string]bool{}
 		}
-		seo[p.Slug][p.Lang] = p.Lang == DefaultLang || p.Meta.Translation == "manual"
+		eligible := p.Lang == DefaultLang
+		if p.Lang != DefaultLang && p.Meta.Translation == "manual" {
+			src, err := os.ReadFile(SourcePath(p.Dir, p.Slug, DefaultLang))
+			if err != nil {
+				return fmt.Errorf("SEO исходник %s/%s: %w", p.Slug, DefaultLang, err)
+			}
+			eligible = !translate.Stale(src, p.Meta)
+		}
+		seo[p.Slug][p.Lang] = eligible
 	}
 	byLang := map[string][]*Page{}
 	var sitemapURLs []string
@@ -133,7 +141,7 @@ func Build(cfg Config) error {
 			return fmt.Errorf("%s/%s: %w", v.page.Slug, v.lang, err)
 		}
 		byLang[v.lang] = append(byLang[v.lang], pg)
-		if eligibleForSitemap(v) {
+		if eligibleForSitemap(v, seo[v.page.Slug][v.lang]) {
 			sitemapURLs = append(sitemapURLs, BaseURL+pg.URL)
 		}
 	}
@@ -142,15 +150,15 @@ func Build(cfg Config) error {
 		if err != nil {
 			return fmt.Errorf("главная/%s: %w", v.lang, err)
 		}
-		if eligibleForSitemap(v) {
+		if eligibleForSitemap(v, seo[v.page.Slug][v.lang]) {
 			sitemapURLs = append(sitemapURLs, BaseURL+pg.URL)
 		}
 	}
 	return writeSEO(cfg.Out, sitemapURLs)
 }
 
-func eligibleForSitemap(v view) bool {
-	return v.lang == DefaultLang || (v.lang == v.page.Lang && v.page.Lang != DefaultLang && v.page.Meta.Translation == "manual")
+func eligibleForSitemap(v view, eligible bool) bool {
+	return eligible && v.lang == v.page.Lang
 }
 
 // writeSEO emits crawl metadata from the generated page paths, keeping it aligned with routing.
@@ -270,10 +278,10 @@ func buildPage(cfg Config, layouts *template.Template, strs *i18n.Strings, p con
 	if viewLang != p.Lang && p.Lang == DefaultLang {
 		pg.CanonicalURL = BaseURL + URL(DefaultLang, p.Slug)
 	}
-	if p.Lang != DefaultLang && p.Meta.Translation != "manual" {
+	if p.Lang != DefaultLang && !hreflangs[p.Lang] {
 		pg.CanonicalURL = BaseURL + URL(DefaultLang, p.Slug)
 	}
-	canHreflang := viewLang == p.Lang && (p.Lang == DefaultLang || p.Meta.Translation == "manual")
+	canHreflang := viewLang == p.Lang && hreflangs[p.Lang]
 	for _, l := range Langs {
 		link := LangLink{Lang: l, URL: URL(l, p.Slug), Current: l == viewLang, Real: langs[l], Hreflang: canHreflang && hreflangs[l]}
 		pg.Langs = append(pg.Langs, link)
