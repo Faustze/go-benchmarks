@@ -48,6 +48,39 @@ Read-only SSH checks found:
 
 The Caddy `{uri}` placeholder preserves the request URI, including the encoded path and query string. The current apex rule is configuration evidence, not a live smoke test for the `go.` names. DNS ownership, public reachability/firewall, ACME challenge success, and certificate issuance for the new `go.` hostnames remain unverified.
 
+## M1.2 read-only cutover preflight (2026-12-22)
+
+### RU-VMNANO address and ingress
+
+- RU-VMNANO has public IPv4 `77.91.74.182` on its `enp3s0` interface. Public DNS for the apex domains `suvorovartem.ru`, `faustze.ru`, and `faustze.tech` currently returns that same IPv4, TTL 600 seconds.
+- An external TCP probe to `77.91.74.182:80` and `:443` succeeded. This proves current public TCP reachability from the audit runner; it does not identify which firewall rule/provider permits it.
+- No global IPv6 address was present on the server. The only IPv6 shown was a Tailscale ULA (`fd7a:...`), not a public address. Apex DNS returned no AAAA records. Do not publish an AAAA for the new redirects unless a public IPv6 endpoint is separately established and tested.
+- Caddy and the `faustze-tech-web` container were running. `caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile` passed. This was validation only; no reload or config change was performed.
+
+### Caddy source and safe-change boundary
+
+- The running Caddy container mounts host files read-only: `/home/ubuntu/faustze-tech/Caddyfile` to `/etc/caddy/Caddyfile`, and `/home/ubuntu/faustze-tech/sites` to `/etc/caddy/sites`. The top-level file imports `sites/*.caddy`; the existing route file is `/home/ubuntu/faustze-tech/sites/portfolio.caddy`.
+- Compose project working directory is `/home/ubuntu/faustze-tech`. The running container labels list Compose files `/home/ubuntu/faustze-tech/compose.yaml` and `/home/ubuntu/archives/caddy-preupgrade-20261220-103447/caddy-upgrade.yaml`. The Caddy service publishes 80/443 and persists `/data` and `/config` in named volumes.
+- No Git worktree was found in `/home/ubuntu/faustze-tech` or under `/home/ubuntu` to depth 3; no GitHub repository/source for the deployed Caddy configuration was identified. The mounted source appears to be host-managed files, with backups present in dated directories. Do not assume a `git pull` deployment path.
+- `ubuntu:ubuntu` owns the Caddyfile and route files; SSH read access to RU-VMNANO worked. The current deployment/reload runbook and the exact intended Compose invocation were not found. Container labels include a dated archived Compose overlay, so a future operator must confirm why it remains part of the active project before using Compose to recreate anything.
+- Candidate safe procedure, **not executed or confirmed as the established runbook**: make a timestamped copy of the exact route file; add only the two explicit redirect host blocks; validate with the same effective Caddyfile and active Compose file set; inspect the adapted configuration; use Caddy's graceful `reload` (not a container recreation) and check logs/health; externally verify both hostnames. Roll back by restoring the saved file and gracefully reloading. A concrete approved implementation needs the operator to confirm the active Compose invocation, backup retention, access method, and rollback owner first.
+
+### DNS provider and account access
+
+- Authoritative NS for all three apex zones (`suvorovartem.ru`, `faustze.ru`, `faustze.tech`) are SpaceWeb: `ns1.spaceweb.ru`, `ns2.spaceweb.ru`, `ns3.spaceweb.pro`, `ns4.spaceweb.pro`; observed SOA TTL is 600 seconds. Their SOA primary is `ns1.spaceweb.ru` and responsible mailbox field is `dns1.sweb.ru`.
+- This identifies the authoritative DNS provider, not necessarily the registrar. Registrar ownership was not established.
+- No SpaceWeb DNS API/connector or verified DNS control-panel session was available in this preflight. Access to edit all three zones is **not confirmed**. Do not treat SSH access to RU-VMNANO or read access to GitHub as DNS authority.
+- Existing apex A records provide the RU-VMNANO IPv4 endpoint. Current `go.faustze.tech` is separately a CNAME to GitHub Pages. `go.faustze.ru` and `go.suvorovartem.ru` remain NXDOMAIN.
+- GitHub's current Pages guidance for a custom subdomain is to set the custom domain in repository Pages settings and create a CNAME directly to the account/org `github.io` host, without a repository path. For this repository that target appears to be `faustze.github.io`; confirm in the Pages UI before cutover. See [GitHub Docs: Managing a custom domain](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site/managing-a-custom-domain-for-your-github-pages-site).
+
+### Access needed before an implementation window
+
+1. Confirm owner/operator access to the SpaceWeb account/zones for all three apex domains, or arrange an authorized DNS operator. No credentials should be sent in chat.
+2. Confirm the RU-VMNANO operator responsible for Caddy and provide the approved maintenance/reload path. SSH was available to this session as `ubuntu`; this is discovery evidence, not authorization to change production.
+3. Identify/establish versioned source or a controlled backup/change record for `/home/ubuntu/faustze-tech/sites/*.caddy`. The current host directory is not a Git checkout.
+4. Confirm public IPv6 policy (current preflight found no public IPv6) and GitHub Pages owner access for setting/verifying the target custom domain.
+5. Obtain explicit cutover authorization before making any DNS, Pages, Caddy, firewall, or TLS changes.
+
 ## Routes, query strings, and glossary anchors
 
 The current `.tech` site serves `/001-gc-pointers/`. An HTTP request to that article with `?probe=a%2Fb&x=1` returned a same-host HTTPS 301 retaining the path and query. The locally generated routes remain `/001-gc-pointers/` and `/en/001-gc-pointers/`; domain cutover requires no article route changes.
@@ -66,11 +99,23 @@ The target DNS should follow the GitHub Pages custom-domain instructions for thi
 
 ## Cutover sequence (future authorized change)
 
-1. Confirm ownership/access for the `suvorovartem.ru`, `faustze.tech`, and `faustze.ru` DNS zones; confirm RU-VMNANO public address, inbound 80/443, Caddy version/config validation, and certificate automation. Keep TTLs at or below the observed 600 seconds before the window if the DNS owner can do so in advance.
-2. Prepare and review Caddy host rules for both old `go.` names, preserving `{uri}`; validate the config and reload during an approved change. Do not enable the DNS cutover until the endpoint is ready.
+1. Confirm DNS account/zone access, the RU-VMNANO Caddy operator, backup/change record, GitHub Pages owner access, and explicit change authorization. Confirm public endpoint `77.91.74.182`, TCP 80/443, and that no public IPv6 endpoint exists. Keep TTLs at or below the currently observed 600 seconds before the window if the DNS owner can do so in advance.
+2. Prepare and review Caddy host rules for both old `go.` names, preserving `{uri}`. Confirm the exact active Compose files (including the dated overlay label), create a timestamped backup, validate the config, inspect adapted routes, and use the agreed graceful reload procedure. Do not enable DNS cutover until the endpoint is ready.
 3. Point `go.suvorovartem.ru` at GitHub Pages and set Pages custom domain to that hostname. Wait for DNS propagation, Pages domain verification, certificate approval, HTTPS enforcement, and a successful deploy. Verify new home/article routes and canonical/sitemap/robots before sending traffic.
 4. Point both old `go.` names to RU-VMNANO. Allow Caddy to obtain certificates; verify HTTP and HTTPS 301 for home, article, English route, encoded query, and both old hosts. Check one-hop `Location` exactly targets the new HTTPS host.
 5. Browser-check `#g-gogc` and another glossary fragment after redirect. Keep legacy domains and redirect service active indefinitely or for the agreed retention period. Keep Issue #7 open until the owner accepts live HTTPS/301 smoke on both legacy domains.
+
+### Operator checklist
+
+- [ ] Merge/release the site code that writes `go.suvorovartem.ru` into the Pages artifact only after its review is accepted; verify the generated routes and SEO output in the deployed artifact.
+- [ ] Confirm SpaceWeb zone access for all three apex domains, GitHub Pages owner access, RU-VMNANO operator, public IPv4 `77.91.74.182`, no public IPv6, maintenance window, and rollback owner.
+- [ ] Prepare explicit Caddy rules for `go.faustze.tech` and `go.faustze.ru` to `https://go.suvorovartem.ru{uri}`. Back up the route file, confirm effective Compose file set, validate Caddy, and approve the graceful reload method before any live action.
+- [ ] Configure Pages for `go.suvorovartem.ru` following current GitHub guidance, and publish a SpaceWeb CNAME `go.suvorovartem.ru -> faustze.github.io` (confirm exact Pages target in Settings).
+- [ ] Wait for Pages DNS/domain verification, approved certificate, HTTPS enforcement, successful deployment, and external HTTPS checks of `/`, `/001-gc-pointers/`, `/en/001-gc-pointers/`, and `/sitemap.xml`.
+- [ ] Replace the current `go.faustze.tech` CNAME with A `77.91.74.182` (do not add AAAA; no public IPv6 was found). Create A `go.faustze.ru -> 77.91.74.182` (no AAAA). Use TTL 600 or lower if available. These records are planned values, not changes made.
+- [ ] Verify Caddy obtains trusted TLS for both legacy names. For each old host, check HTTP and HTTPS 301 and exact destination/path/query. Confirm no loops and one redirect hop.
+- [ ] Browser-check glossary anchors `#g-gogc` and `#g-metrics`, then verify `Issue #7` remains open until both host smoke checks are accepted.
+- [ ] Keep old Pages content, the pre-change `.tech` DNS record, a copy of the old Pages setting, and Caddy route backup documented for rollback.
 
 ## Rollback
 
@@ -85,6 +130,9 @@ If redirects are already live and new Pages is unhealthy, restore Pages to the o
 - RU-VMNANO has the right existing Caddy shape, but no `go.` rules; DNS, public ingress/firewall and ACME certificate issuance for these hostnames are unverified.
 - The existing apex `faustze.ru` redirect is to `suvorovartem.ru`, not `go.suvorovartem.ru`; it is not the desired destination.
 - `go.faustze.tech` currently points directly to GitHub Pages. DNS must be changed before Caddy can receive requests for that host.
+- DNS zone control-panel access is not confirmed despite all three zones being hosted authoritatively at SpaceWeb.
+- The mounted Caddy source is not a Git worktree and no GitHub source repo or established reload/rollback runbook was found. Active Compose labels include a dated archived overlay; the exact deployment invocation must be confirmed before any restart/recreate.
+- No public IPv6 address or AAAA endpoint exists for RU-VMNANO; IPv6 redirect service cannot be promised.
 - Certificate issuance can lag DNS changes. Do not enforce HTTPS or announce completion until certificates and external smoke checks succeed.
 - Rollback for `go.faustze.ru` has no prior DNS record to restore; agree on its post-rollback state before cutover.
 - A permanent redirect is cacheable. Validate destination and route mapping before enabling 301, and keep the old content/hosting available for rollback.
