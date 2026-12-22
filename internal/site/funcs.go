@@ -26,6 +26,7 @@ var errNoData = errors.New("у статьи нет data.json")
 // перед выполнением на каждой странице клон шаблона получает функции с её контекстом.
 func funcs(c *pageCtx) template.FuncMap {
 	return template.FuncMap{
+		"SiteURL": func() string { return BaseURL },
 		"T":       c.T,
 		"TV":      c.T, // строка на языке интерфейса страницы; на странице-замене перевода подменяется
 		"num":     c.num,

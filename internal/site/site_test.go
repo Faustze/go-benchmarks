@@ -35,7 +35,7 @@ func exists(path string) bool {
 // Минимальный репозиторий: одна статья на двух языках, главная только на русском.
 func fixture(t *testing.T) string {
 	root := t.TempDir()
-	write(t, root, "web/layouts/base.html", `{{define "base"}}<title>{{.Meta.Title}}</title>{{range .Langs}}[{{.Lang}}:{{.URL}}]{{end}}{{if .Home}}{{template "home" .}}{{else}}{{template "article" .}}{{end}}{{if .Chart}}<script id="gb-data">{{.Chart}}</script>{{end}}{{end}}`)
+	write(t, root, "web/layouts/base.html", `{{define "base"}}<title>{{.Meta.Title}}</title>{{range .Langs}}[{{.Lang}}:{{.URL}}]{{end}}{{range .Langs}}{{if .Real}}<link rel="alternate" hreflang="{{.Lang}}" href="{{SiteURL}}{{.URL}}">{{end}}{{end}}<link rel="canonical" href="{{SiteURL}}{{.URL}}">{{if .Home}}{{template "home" .}}{{else}}{{template "article" .}}{{end}}{{if .Chart}}<script id="gb-data">{{.Chart}}</script>{{end}}{{end}}`)
 	write(t, root, "web/layouts/article.html", `{{define "article"}}<main>{{.Content}}</main><a href="{{.URL}}">self</a>{{end}}`)
 	write(t, root, "web/layouts/home.html", `{{define "home"}}{{range .Articles}}<li>{{.Number}} {{.Meta.Title}} {{.URL}}</li>{{end}}{{end}}`)
 	write(t, root, "web/layouts/shortcodes/num.html", `{{num (index .Args 0) (index .Args 1)}}`)
@@ -44,7 +44,7 @@ func fixture(t *testing.T) string {
 	write(t, root, "web/css/parts/b.css", ".b{}\n")
 	write(t, root, "web/js/charts.js", "//")
 	write(t, root, "web/fonts/x.woff2", "font")
-	write(t, root, "web/static/CNAME", "go.faustze.tech\n")
+	write(t, root, "web/static/CNAME", "go.suvorovartem.ru\n")
 	write(t, root, "i18n/ru.toml", "[ui]\nof = \"из\"\n")
 	write(t, root, "i18n/en.toml", "")
 	write(t, root, "articles/_index.ru.md", "+++\ntitle = \"go-benchmarks\"\n+++\n\nЗамеры.\n")
@@ -70,6 +70,8 @@ func TestBuild(t *testing.T) {
 	for _, want := range []string{
 		"<title>Указатель &lt;b&gt;</title>", // title экранируется шаблоном
 		`<h2 id="раздел">Раздел</h2>`,
+		`<link rel="canonical" href="https://go.suvorovartem.ru/001-a/">`,
+		`rel="alternate" hreflang="en" href="https://go.suvorovartem.ru/en/001-a/"`,
 		"<p>медиана 974 ms</p>",
 		`<a href="/001-a/">`,
 		"[ru:/001-a/][en:/en/001-a/]", // переключатель: перевод есть
@@ -100,6 +102,8 @@ func TestBuild(t *testing.T) {
 
 	for path, want := range map[string]bool{
 		"CNAME":                true,
+		"sitemap.xml":          true,
+		"robots.txt":           true,
 		"assets/js/charts.js":  true,
 		"assets/fonts/x.woff2": true,
 		"001-a/img/01.png":     true,
@@ -115,6 +119,12 @@ func TestBuild(t *testing.T) {
 		if got := exists(filepath.Join(out, path)); got != want {
 			t.Errorf("%s: есть = %v, ждали %v", path, got, want)
 		}
+	}
+	if sitemap := read(t, filepath.Join(out, "sitemap.xml")); !strings.Contains(sitemap, "https://go.suvorovartem.ru/001-a/") || strings.Contains(sitemap, "go.faustze") {
+		t.Errorf("sitemap: %s", sitemap)
+	}
+	if robots := read(t, filepath.Join(out, "robots.txt")); !strings.Contains(robots, "Sitemap: https://go.suvorovartem.ru/sitemap.xml") {
+		t.Errorf("robots.txt: %s", robots)
 	}
 }
 

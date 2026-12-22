@@ -27,6 +27,7 @@ import (
 
 // DefaultLang живёт в корне сайта, остальные языки в /<lang>/.
 const DefaultLang = "ru"
+const BaseURL = "https://go.suvorovartem.ru"
 
 // Langs: порядок языков при обходе бандлов и в переключателе.
 var Langs = []string{"ru", "en"}
@@ -130,7 +131,43 @@ func Build(cfg Config) error {
 			return fmt.Errorf("главная/%s: %w", v.lang, err)
 		}
 	}
-	return nil
+	return writeSEO(cfg.Out)
+}
+
+// writeSEO emits crawl metadata from the generated page paths, keeping it aligned with routing.
+func writeSEO(out string) error {
+	var urls []string
+	err := filepath.WalkDir(out, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || d.Name() != "index.html" {
+			return nil
+		}
+		rel, err := filepath.Rel(out, filepath.Dir(path))
+		if err != nil {
+			return err
+		}
+		u := "/"
+		if rel != "." {
+			u = "/" + filepath.ToSlash(rel) + "/"
+		}
+		urls = append(urls, BaseURL+u)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	var sitemap strings.Builder
+	sitemap.WriteString("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n")
+	for _, u := range urls {
+		fmt.Fprintf(&sitemap, "  <url><loc>%s</loc></url>\n", u)
+	}
+	sitemap.WriteString("</urlset>\n")
+	if err := os.WriteFile(filepath.Join(out, "sitemap.xml"), []byte(sitemap.String()), 0o644); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(out, "robots.txt"), []byte("User-agent: *\nAllow: /\nSitemap: "+BaseURL+"/sitemap.xml\n"), 0o644)
 }
 
 // checkTranslations предупреждает о переводах, которые отстали от исходника или ещё не вычитаны.

@@ -1,4 +1,4 @@
-// Команда site собирает go.faustze.tech из статей в папках замеров.
+// Команда site собирает go.suvorovartem.ru из статей в папках замеров.
 //
 //	go run ./cmd/site build                  собрать в public/
 //	go run ./cmd/site serve                  собрать, раздать на :1313 и пересобирать при изменениях
