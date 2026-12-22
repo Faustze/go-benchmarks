@@ -2,6 +2,8 @@
 
 The generated site uses `https://go.suvorovartem.ru` as its canonical origin. Existing paths, including `/en/`, article paths, and fragment identifiers, remain unchanged. GitHub Pages serves only the new custom domain after its repository setting and DNS are changed by the owner.
 
+Only the default-language pages and translations marked `translation = "manual"` are indexable. Machine translations and fallback pages point their canonical URL at the default-language page, have no `hreflang`, and are omitted from `sitemap.xml`. A manually reviewed translation gets a self-canonical URL, reciprocal `hreflang` links to reviewed language variants, and a sitemap entry.
+
 ## Old-domain redirects
 
 GitHub Pages does not provide a per-host redirect rule for a custom domain. Keep `go.faustze.tech` and `go.faustze.ru` on redirect-capable hosting after moving the new site. The redirect service must:

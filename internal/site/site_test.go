@@ -35,7 +35,7 @@ func exists(path string) bool {
 // Минимальный репозиторий: одна статья на двух языках, главная только на русском.
 func fixture(t *testing.T) string {
 	root := t.TempDir()
-	write(t, root, "web/layouts/base.html", `{{define "base"}}<title>{{.Meta.Title}}</title>{{range .Langs}}[{{.Lang}}:{{.URL}}]{{end}}{{range .Langs}}{{if .Real}}<link rel="alternate" hreflang="{{.Lang}}" href="{{SiteURL}}{{.URL}}">{{end}}{{end}}<link rel="canonical" href="{{SiteURL}}{{.URL}}">{{if .Home}}{{template "home" .}}{{else}}{{template "article" .}}{{end}}{{if .Chart}}<script id="gb-data">{{.Chart}}</script>{{end}}{{end}}`)
+	write(t, root, "web/layouts/base.html", `{{define "base"}}<title>{{.Meta.Title}}</title>{{range .Langs}}[{{.Lang}}:{{.URL}}]{{end}}{{range .Langs}}{{if .Hreflang}}<link rel="alternate" hreflang="{{.Lang}}" href="{{SiteURL}}{{.URL}}">{{end}}{{end}}<link rel="canonical" href="{{.CanonicalURL}}">{{if .Home}}{{template "home" .}}{{else}}{{template "article" .}}{{end}}{{if .Chart}}<script id="gb-data">{{.Chart}}</script>{{end}}{{end}}`)
 	write(t, root, "web/layouts/article.html", `{{define "article"}}<main>{{.Content}}</main><a href="{{.URL}}">self</a>{{end}}`)
 	write(t, root, "web/layouts/home.html", `{{define "home"}}{{range .Articles}}<li>{{.Number}} {{.Meta.Title}} {{.URL}}</li>{{end}}{{end}}`)
 	write(t, root, "web/layouts/shortcodes/num.html", `{{num (index .Args 0) (index .Args 1)}}`)
@@ -49,7 +49,7 @@ func fixture(t *testing.T) string {
 	write(t, root, "i18n/en.toml", "")
 	write(t, root, "articles/_index.ru.md", "+++\ntitle = \"go-benchmarks\"\n+++\n\nЗамеры.\n")
 	write(t, root, "articles/001-a/index.ru.md", "+++\ntitle = \"Указатель <b>\"\n+++\n\n## Раздел\n\nмедиана {{< num \"timer.a.green.mark_clock_ms\" ms >}}\n")
-	write(t, root, "articles/001-a/index.en.md", "+++\ntitle = \"Pointer\"\n+++\n\ntext\n")
+	write(t, root, "articles/001-a/index.en.md", "+++\ntitle = \"Pointer\"\ntranslation = \"machine\"\n+++\n\ntext\n")
 	write(t, root, "articles/001-a/data.json", `{"configs":[{"mode":"timer","variant":"a","build":"green","n":10000000,"mark_clock_ms":{"median":974},"fill":"6s"}]}`)
 	write(t, root, "articles/001-a/img/01.png", "png")
 	write(t, root, "articles/002-b/index.ru.md", "+++\ntitle = \"b\"\n+++\n\nТолько русский.\n")
@@ -71,7 +71,6 @@ func TestBuild(t *testing.T) {
 		"<title>Указатель &lt;b&gt;</title>", // title экранируется шаблоном
 		`<h2 id="раздел">Раздел</h2>`,
 		`<link rel="canonical" href="https://go.suvorovartem.ru/001-a/">`,
-		`rel="alternate" hreflang="en" href="https://go.suvorovartem.ru/en/001-a/"`,
 		"<p>медиана 974 ms</p>",
 		`<a href="/001-a/">`,
 		"[ru:/001-a/][en:/en/001-a/]", // переключатель: перевод есть
@@ -86,6 +85,9 @@ func TestBuild(t *testing.T) {
 	}
 	if en := read(t, filepath.Join(out, "en", "001-a", "index.html")); !strings.Contains(en, `<a href="/en/001-a/">`) {
 		t.Errorf("английская версия: %s", en)
+	}
+	if en := read(t, filepath.Join(out, "en", "001-a", "index.html")); !strings.Contains(en, `canonical" href="https://go.suvorovartem.ru/001-a/">`) || strings.Contains(en, `hreflang="en"`) {
+		t.Errorf("machine translation SEO: %s", en)
 	}
 	home := read(t, filepath.Join(out, "index.html"))
 	if !strings.Contains(home, "<li>001 Указатель &lt;b&gt; /001-a/</li>") || !strings.Contains(home, "[ru:/][en:/en/]") {
@@ -120,11 +122,31 @@ func TestBuild(t *testing.T) {
 			t.Errorf("%s: есть = %v, ждали %v", path, got, want)
 		}
 	}
-	if sitemap := read(t, filepath.Join(out, "sitemap.xml")); !strings.Contains(sitemap, "https://go.suvorovartem.ru/001-a/") || strings.Contains(sitemap, "go.faustze") {
+	if sitemap := read(t, filepath.Join(out, "sitemap.xml")); !strings.Contains(sitemap, "https://go.suvorovartem.ru/001-a/") || strings.Contains(sitemap, "/en/001-a/") || strings.Contains(sitemap, "/en/002-b/") || strings.Contains(sitemap, "go.faustze") {
 		t.Errorf("sitemap: %s", sitemap)
 	}
 	if robots := read(t, filepath.Join(out, "robots.txt")); !strings.Contains(robots, "Sitemap: https://go.suvorovartem.ru/sitemap.xml") {
 		t.Errorf("robots.txt: %s", robots)
+	}
+}
+
+func TestManualTranslationSEO(t *testing.T) {
+	root := fixture(t)
+	write(t, root, "articles/001-a/index.en.md", "+++\ntitle = \"Pointer\"\ntranslation = \"manual\"\n+++\n\ntext\n")
+	out := filepath.Join(root, "public")
+	if err := Build(Config{Root: root, Out: out}); err != nil {
+		t.Fatal(err)
+	}
+	en := read(t, filepath.Join(out, "en", "001-a", "index.html"))
+	if !strings.Contains(en, `canonical" href="https://go.suvorovartem.ru/en/001-a/">`) || !strings.Contains(en, `hreflang="en" href="https://go.suvorovartem.ru/en/001-a/"`) {
+		t.Errorf("manual translation SEO: %s", en)
+	}
+	ru := read(t, filepath.Join(out, "001-a", "index.html"))
+	if !strings.Contains(ru, `hreflang="en" href="https://go.suvorovartem.ru/en/001-a/"`) {
+		t.Errorf("Russian alternate missing: %s", ru)
+	}
+	if !strings.Contains(read(t, filepath.Join(out, "sitemap.xml")), "https://go.suvorovartem.ru/en/001-a/") {
+		t.Error("manual translation missing from sitemap")
 	}
 }
 

@@ -53,26 +53,28 @@ func (c Config) web() string      { return filepath.Join(c.Root, "web") }
 
 // LangLink: пункт переключателя языка.
 type LangLink struct {
-	Lang    string
-	URL     string
-	Current bool
-	Real    bool // есть настоящий перевод; без него по ссылке оригинал с пометкой, hreflang не ставится
+	Lang     string
+	URL      string
+	Current  bool
+	Real     bool // есть настоящий перевод; без него по ссылке оригинал с пометкой, hreflang не ставится
+	Hreflang bool
 }
 
 // Page: данные шаблона любой страницы.
 type Page struct {
 	content.Page
-	Home     bool
-	View     string // язык интерфейса и адреса; отличается от Lang, если перевода нет и показан оригинал
-	Fallback bool   // перевода на View нет, текст на Lang
-	Content  template.HTML
-	URL      string     // путь от корня сайта: /001-gc-pointers/ или /en/001-gc-pointers/
-	HomeURL  string     // главная на языке страницы
-	Bundle   string     // путь к картинкам бандла: всегда у версии на языке по умолчанию
-	Langs    []LangLink // переключатель языка и hreflang
-	Articles []*Page    // только у главной: статьи её языка
-	Chart    any        // облегчённый data.json для островов, nil если данных нет
-	Labels   map[string]string
+	Home         bool
+	View         string // язык интерфейса и адреса; отличается от Lang, если перевода нет и показан оригинал
+	Fallback     bool   // перевода на View нет, текст на Lang
+	Content      template.HTML
+	URL          string // путь от корня сайта: /001-gc-pointers/ или /en/001-gc-pointers/
+	CanonicalURL string
+	HomeURL      string     // главная на языке страницы
+	Bundle       string     // путь к картинкам бандла: всегда у версии на языке по умолчанию
+	Langs        []LangLink // переключатель языка и hreflang
+	Articles     []*Page    // только у главной: статьи её языка
+	Chart        any        // облегчённый data.json для островов, nil если данных нет
+	Labels       map[string]string
 }
 
 // Shortcode: данные шаблона шорткода.
@@ -112,52 +114,47 @@ func Build(cfg Config) error {
 
 	// Какие языки есть у каждой страницы: из этого строится переключатель.
 	have := map[string]map[string]bool{}
+	seo := map[string]map[string]bool{}
 	for _, p := range append(homes, articles...) {
 		if have[p.Slug] == nil {
 			have[p.Slug] = map[string]bool{}
 		}
 		have[p.Slug][p.Lang] = true
+		if seo[p.Slug] == nil {
+			seo[p.Slug] = map[string]bool{}
+		}
+		seo[p.Slug][p.Lang] = p.Lang == DefaultLang || p.Meta.Translation == "manual"
 	}
 	byLang := map[string][]*Page{}
+	var sitemapURLs []string
 	for _, v := range views(articles) {
-		pg, err := buildPage(cfg, layouts, strs, v.page, v.lang, have[v.page.Slug], nil)
+		pg, err := buildPage(cfg, layouts, strs, v.page, v.lang, have[v.page.Slug], seo[v.page.Slug], nil)
 		if err != nil {
 			return fmt.Errorf("%s/%s: %w", v.page.Slug, v.lang, err)
 		}
 		byLang[v.lang] = append(byLang[v.lang], pg)
-	}
-	for _, v := range views(homes) {
-		if _, err := buildPage(cfg, layouts, strs, v.page, v.lang, have[""], byLang[v.lang]); err != nil {
-			return fmt.Errorf("главная/%s: %w", v.lang, err)
+		if eligibleForSitemap(v) {
+			sitemapURLs = append(sitemapURLs, BaseURL+pg.URL)
 		}
 	}
-	return writeSEO(cfg.Out)
+	for _, v := range views(homes) {
+		pg, err := buildPage(cfg, layouts, strs, v.page, v.lang, have[""], seo[""], byLang[v.lang])
+		if err != nil {
+			return fmt.Errorf("главная/%s: %w", v.lang, err)
+		}
+		if eligibleForSitemap(v) {
+			sitemapURLs = append(sitemapURLs, BaseURL+pg.URL)
+		}
+	}
+	return writeSEO(cfg.Out, sitemapURLs)
+}
+
+func eligibleForSitemap(v view) bool {
+	return v.lang == DefaultLang || (v.lang == v.page.Lang && v.page.Lang != DefaultLang && v.page.Meta.Translation == "manual")
 }
 
 // writeSEO emits crawl metadata from the generated page paths, keeping it aligned with routing.
-func writeSEO(out string) error {
-	var urls []string
-	err := filepath.WalkDir(out, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() || d.Name() != "index.html" {
-			return nil
-		}
-		rel, err := filepath.Rel(out, filepath.Dir(path))
-		if err != nil {
-			return err
-		}
-		u := "/"
-		if rel != "." {
-			u = "/" + filepath.ToSlash(rel) + "/"
-		}
-		urls = append(urls, BaseURL+u)
-		return nil
-	})
-	if err != nil {
-		return err
-	}
+func writeSEO(out string, urls []string) error {
 	var sitemap strings.Builder
 	sitemap.WriteString("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n")
 	for _, u := range urls {
@@ -242,7 +239,7 @@ func parseLayouts(dir string) (*template.Template, error) {
 	return template.New("base").Funcs(funcs(&pageCtx{})).ParseFiles(append(files, sc...)...)
 }
 
-func buildPage(cfg Config, layouts *template.Template, strs *i18n.Strings, p content.Page, viewLang string, langs map[string]bool, list []*Page) (*Page, error) {
+func buildPage(cfg Config, layouts *template.Template, strs *i18n.Strings, p content.Page, viewLang string, langs, hreflangs map[string]bool, list []*Page) (*Page, error) {
 	pc := &pageCtx{lang: p.Lang, strings: strs, fmt: i18n.NewFormat(p.Lang)}
 	if p.Slug != "" {
 		dataPath := filepath.Join(p.Dir, "data.json")
@@ -260,17 +257,25 @@ func buildPage(cfg Config, layouts *template.Template, strs *i18n.Strings, p con
 	tmpl.Funcs(template.FuncMap{"TV": func(key string) (string, error) { return strs.T(viewLang, key) }})
 
 	pg := &Page{
-		Page:     p,
-		Home:     p.Slug == "",
-		View:     viewLang,
-		Fallback: viewLang != p.Lang,
-		URL:      URL(viewLang, p.Slug),
-		HomeURL:  URL(viewLang, ""),
-		Bundle:   URL(DefaultLang, p.Slug),
-		Articles: list,
+		Page:         p,
+		Home:         p.Slug == "",
+		View:         viewLang,
+		Fallback:     viewLang != p.Lang,
+		URL:          URL(viewLang, p.Slug),
+		CanonicalURL: BaseURL + URL(viewLang, p.Slug),
+		HomeURL:      URL(viewLang, ""),
+		Bundle:       URL(DefaultLang, p.Slug),
+		Articles:     list,
 	}
+	if viewLang != p.Lang && p.Lang == DefaultLang {
+		pg.CanonicalURL = BaseURL + URL(DefaultLang, p.Slug)
+	}
+	if p.Lang != DefaultLang && p.Meta.Translation != "manual" {
+		pg.CanonicalURL = BaseURL + URL(DefaultLang, p.Slug)
+	}
+	canHreflang := viewLang == p.Lang && (p.Lang == DefaultLang || p.Meta.Translation == "manual")
 	for _, l := range Langs {
-		link := LangLink{Lang: l, URL: URL(l, p.Slug), Current: l == viewLang, Real: langs[l]}
+		link := LangLink{Lang: l, URL: URL(l, p.Slug), Current: l == viewLang, Real: langs[l], Hreflang: canHreflang && hreflangs[l]}
 		pg.Langs = append(pg.Langs, link)
 	}
 	if pc.data != nil {
