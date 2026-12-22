@@ -1,0 +1,10 @@
+# Direct one-hop redirects for both legacy hostnames over HTTP and HTTPS.
+# Keep explicit HTTP and HTTPS site addresses so HTTP does not first upgrade
+# to the old hostname before reaching the new domain.
+http://go.faustze.tech, http://go.faustze.ru {
+	redir https://go.suvorovartem.ru{uri} 301
+}
+
+https://go.faustze.tech, https://go.faustze.ru {
+	redir https://go.suvorovartem.ru{uri} 301
+}

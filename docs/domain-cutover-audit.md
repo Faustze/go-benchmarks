@@ -63,7 +63,64 @@ The Caddy `{uri}` placeholder preserves the request URI, including the encoded p
 - Compose project working directory is `/home/ubuntu/faustze-tech`. The running container labels list Compose files `/home/ubuntu/faustze-tech/compose.yaml` and `/home/ubuntu/archives/caddy-preupgrade-20261220-103447/caddy-upgrade.yaml`. The Caddy service publishes 80/443 and persists `/data` and `/config` in named volumes.
 - No Git worktree was found in `/home/ubuntu/faustze-tech` or under `/home/ubuntu` to depth 3; no GitHub repository/source for the deployed Caddy configuration was identified. The mounted source appears to be host-managed files, with backups present in dated directories. Do not assume a `git pull` deployment path.
 - `ubuntu:ubuntu` owns the Caddyfile and route files; SSH read access to RU-VMNANO worked. The current deployment/reload runbook and the exact intended Compose invocation were not found. Container labels include a dated archived Compose overlay, so a future operator must confirm why it remains part of the active project before using Compose to recreate anything.
+- `caddy list-modules` showed the ACME issuer but no `dns.providers.*` module. A SpaceWeb DNS-01 pre-issuance path is therefore not available in the currently running Caddy binary based on this check.
 - Candidate safe procedure, **not executed or confirmed as the established runbook**: make a timestamped copy of the exact route file; add only the two explicit redirect host blocks; validate with the same effective Caddyfile and active Compose file set; inspect the adapted configuration; use Caddy's graceful `reload` (not a container recreation) and check logs/health; externally verify both hostnames. Roll back by restoring the saved file and gracefully reloading. A concrete approved implementation needs the operator to confirm the active Compose invocation, backup retention, access method, and rollback owner first.
+
+### Prepared redirect configuration and commands
+
+The proposed snippet is committed at [`ops/caddy/go-domain-redirects.caddy`](../ops/caddy/go-domain-redirects.caddy). It defines explicit HTTP and HTTPS listeners for both old names, each returning a direct 301 to `https://go.suvorovartem.ru{uri}`. A read-only `caddy adapt` using the running Caddy binary produced one `:80` and one `:443` server; both match the two old hostnames and each contains a single 301 handler with `Location: https://go.suvorovartem.ru{http.request.uri}`. No file was installed, no reload was run, and no DNS/TLS state changed.
+
+After explicit production-change authorization, the operator can use this sequence from the repository root. It stages the file over SSH, backs up an existing route file or records that it was absent, installs it into the imported `sites/*.caddy` directory, validates the complete active Caddyfile, then gracefully reloads the existing process. It does not recreate the container. Validation failure means do not reload; restore/remove the new file and leave the running config untouched.
+
+```sh
+# From the local repository root; candidate is staged outside the imported sites/*.caddy glob.
+scp ops/caddy/go-domain-redirects.caddy ru-vmnano:/home/ubuntu/go-domain-redirects.caddy.candidate
+
+# On RU-VMNANO as ubuntu:
+cd /home/ubuntu/faustze-tech
+set -eu
+file=sites/go-domain-redirects.caddy
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+if [ -e "$file" ]; then
+  backup="$file.bak.$stamp"
+  cp -a "$file" "$backup"
+  echo "Saved previous file at $backup"
+else
+  backup="ABSENT:$file"
+  echo "Previous file was absent; rollback removes $file"
+fi
+install -o ubuntu -g ubuntu -m 0644 /home/ubuntu/go-domain-redirects.caddy.candidate "$file"
+
+# Use both Compose files recorded in the running container labels.
+docker compose -f compose.yaml \
+  -f /home/ubuntu/archives/caddy-preupgrade-20261220-103447/caddy-upgrade.yaml \
+  exec -T caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+
+# Only after validation succeeds:
+docker compose -f compose.yaml \
+  -f /home/ubuntu/archives/caddy-preupgrade-20261220-103447/caddy-upgrade.yaml \
+  exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
+```
+
+Rollback the route file and gracefully reload the old config; use the exact backup path printed above:
+
+```sh
+cd /home/ubuntu/faustze-tech
+set -eu
+file=sites/go-domain-redirects.caddy
+# If a previous file existed:
+cp -a "$file.bak.YYYYMMDDTHHMMSSZ" "$file"
+# If it was absent before this change, use this instead:
+# rm -f "$file"
+docker compose -f compose.yaml \
+  -f /home/ubuntu/archives/caddy-preupgrade-20261220-103447/caddy-upgrade.yaml \
+  exec -T caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+docker compose -f compose.yaml \
+  -f /home/ubuntu/archives/caddy-preupgrade-20261220-103447/caddy-upgrade.yaml \
+  exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
+```
+
+Do not use `docker compose up`, restart, recreate, or change the host firewall for this route-only update. Confirm Caddy logs and external smoke after reload. These commands are prepared for an owner/operator; none were executed as part of discovery.
 
 ### DNS provider and account access
 
@@ -109,13 +166,25 @@ The target DNS should follow the GitHub Pages custom-domain instructions for thi
 
 - [ ] Merge/release the site code that writes `go.suvorovartem.ru` into the Pages artifact only after its review is accepted; verify the generated routes and SEO output in the deployed artifact.
 - [ ] Confirm SpaceWeb zone access for all three apex domains, GitHub Pages owner access, RU-VMNANO operator, public IPv4 `77.91.74.182`, no public IPv6, maintenance window, and rollback owner.
-- [ ] Prepare explicit Caddy rules for `go.faustze.tech` and `go.faustze.ru` to `https://go.suvorovartem.ru{uri}`. Back up the route file, confirm effective Compose file set, validate Caddy, and approve the graceful reload method before any live action.
+- [ ] Stage and review [`ops/caddy/go-domain-redirects.caddy`](../ops/caddy/go-domain-redirects.caddy). Follow the backup/validate/reload commands above; do not reload before new Pages HTTPS is known healthy if minimizing the old `.tech` outage is the priority.
 - [ ] Configure Pages for `go.suvorovartem.ru` following current GitHub guidance, and publish a SpaceWeb CNAME `go.suvorovartem.ru -> faustze.github.io` (confirm exact Pages target in Settings).
 - [ ] Wait for Pages DNS/domain verification, approved certificate, HTTPS enforcement, successful deployment, and external HTTPS checks of `/`, `/001-gc-pointers/`, `/en/001-gc-pointers/`, and `/sitemap.xml`.
 - [ ] Replace the current `go.faustze.tech` CNAME with A `77.91.74.182` (do not add AAAA; no public IPv6 was found). Create A `go.faustze.ru -> 77.91.74.182` (no AAAA). Use TTL 600 or lower if available. These records are planned values, not changes made.
 - [ ] Verify Caddy obtains trusted TLS for both legacy names. For each old host, check HTTP and HTTPS 301 and exact destination/path/query. Confirm no loops and one redirect hop.
 - [ ] Browser-check glossary anchors `#g-gogc` and `#g-metrics`, then verify `Issue #7` remains open until both host smoke checks are accepted.
 - [ ] Keep old Pages content, the pre-change `.tech` DNS record, a copy of the old Pages setting, and Caddy route backup documented for rollback.
+
+### Exact intended SpaceWeb DNS edits
+
+These are planned manual records only; none were applied. Use TTL 600 seconds (current observed zone TTL), or a lower value if SpaceWeb permits and it is lowered in advance.
+
+| Name in zone | Action | Type | Value | TTL | Notes |
+| --- | --- | --- | --- | --- | --- |
+| `go` in `suvorovartem.ru` | Add | CNAME | `faustze.github.io.` | 600s | Create only after confirming the exact Pages default hostname in repository Settings. No A/AAAA should coexist at this owner name. |
+| `go` in `faustze.tech` | Replace | A | `77.91.74.182` | 600s | Delete current CNAME `faustze.github.io.` first; a CNAME cannot coexist with A/AAAA. Do not add AAAA. |
+| `go` in `faustze.ru` | Add | A | `77.91.74.182` | 600s | `go.faustze.ru` currently has no record. Do not add AAAA. |
+
+In the SpaceWeb UI, use host/owner `go` within each apex zone. Keep unrelated apex and `www` records unchanged. GitHub currently reports the Pages CNAME value `faustze.github.io`; follow its current custom-domain UI and [official subdomain instructions](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site/managing-a-custom-domain-for-your-github-pages-site) for exact ordering and ownership verification.
 
 ## Rollback
 
@@ -134,6 +203,8 @@ If redirects are already live and new Pages is unhealthy, restore Pages to the o
 - The mounted Caddy source is not a Git worktree and no GitHub source repo or established reload/rollback runbook was found. Active Compose labels include a dated archived overlay; the exact deployment invocation must be confirmed before any restart/recreate.
 - No public IPv6 address or AAAA endpoint exists for RU-VMNANO; IPv6 redirect service cannot be promised.
 - Certificate issuance can lag DNS changes. Do not enforce HTTPS or announce completion until certificates and external smoke checks succeed.
+- Changing the sole GitHub Pages custom domain from `.tech` to the new `.ru` removes Pages' custom-domain association with the old hostname. A short `.tech` outage is possible while the new Pages certificate is provisioned and while `.tech` DNS caches move to RU-VMNANO. Caddy cannot serve the HTTPS redirect for `.tech` before it has a valid certificate. No zero-downtime/pre-issued-certificate path was verified; DNS-01 capability/credentials are not established. Coordinate a maintenance window and communicate the expected interruption.
+- The running Caddy binary has no DNS provider module, so pre-issuing the legacy `.tech` certificate via SpaceWeb DNS-01 is not currently available. After moving `.tech` DNS to RU-VMNANO, HTTP redirects can work before ACME completes, but HTTPS can be temporarily unavailable or present a non-matching certificate. New `go.suvorovartem.ru` Pages DNS/certificate health must be confirmed before switching the old host.
 - Rollback for `go.faustze.ru` has no prior DNS record to restore; agree on its post-rollback state before cutover.
 - A permanent redirect is cacheable. Validate destination and route mapping before enabling 301, and keep the old content/hosting available for rollback.
 
