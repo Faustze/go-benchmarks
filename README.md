@@ -2,13 +2,13 @@
 
 Go performance measurements. Each one answers a single question with a number and includes the environment, the hypothesis written before the run, the methodology and the raw data, so it can be reproduced.
 
-Site: https://go.faustze.tech/
+Site: https://go.suvorovartem.ru/
 
 ## Measurements
 
 | # | Question | Page |
 |---|---|---|
-| [001](articles/001-gc-pointers/) | What GC marking costs for a 10M-entry cache with and without pointers: from 1.2 ms to 1 s per timer-triggered collection | [go.faustze.tech/001-gc-pointers](https://go.faustze.tech/001-gc-pointers/) |
+| [001](articles/001-gc-pointers/) | What GC marking costs for a 10M-entry cache with and without pointers: from 1.2 ms to 1 s per timer-triggered collection | [go.suvorovartem.ru/001-gc-pointers](https://go.suvorovartem.ru/001-gc-pointers/) |
 
 ## Repository layout
 

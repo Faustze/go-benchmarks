@@ -6,7 +6,7 @@ How much wall-clock time and CPU does a single timer-triggered GC cycle cost in 
 
 After the first runs the question grew: two intermediate layouts (P and B2) were added, plus a quick `runtime.GC()` series from 100K to 10M entries to see what drives the cost of marking.
 
-Page with interactive charts: https://go.faustze.tech/001-gc-pointers/
+Page with interactive charts: https://go.suvorovartem.ru/001-gc-pointers/
 
 ## Context
 
@@ -111,7 +111,7 @@ The parser and charts live in `report/`: `parse.go` parses the logs, `plots.go` 
 
 ## Results
 
-All GC cycles after the marker in the `timer` series were started by the timer: each is preceded by a `GC forced` line, and the parser checks this for every one. Full per-cycle data is in `data.json`, charts are on the [measurement page](https://go.faustze.tech/001-gc-pointers/).
+All GC cycles after the marker in the `timer` series were started by the timer: each is preceded by a `GC forced` line, and the parser checks this for every one. Full per-cycle data is in `data.json`, charts are on the [measurement page](https://go.suvorovartem.ru/001-gc-pointers/).
 
 ### Timer-triggered GC, 10M entries, 11 minutes idle
 
