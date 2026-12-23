@@ -117,3 +117,35 @@ The two old hostnames had no AAAA or CNAME answer on the responding servers/reso
 ### Stop decision
 
 The cutover preflight did **not** pass because `ns4` is unreachable. Caddy was not deployed or reloaded, and `ops/caddy/smoke-go-domain-cutover.sh` was not run because it is the post-cutover smoke. Issue #7 remains open. Resume only after `ns4` responds authoritatively with the same records, the DNS answers remain consistent after TTL/cache convergence, and the new-domain HTTPS check passes twice at least five minutes apart. Then follow the existing unified cutover sequence and its TLS stop/rollback timers above.
+
+## Multi-network follow-up — 2026-12-23 06:22 UTC
+
+### Direct DNS reachability
+
+The ns4 tests used its literal IPv4 `89.111.166.50` with `dig -4 @89.111.166.50`; they did not use the host's DNS resolver or HTTP proxy. From each machine, `ip route get 89.111.166.50` selected its ordinary physical interface/default gateway (`enp5s0` on HOME, `enp3s0` on RU-VMNANO, `enp1s0` on VPSN), not a VPN interface. SSH access to the hosts uses the tailnet, but the DNS route reported on each remote host is independent of that SSH path.
+
+| Source | Direct UDP/53 to ns4 | Direct TCP/53 to ns4 | Control observations |
+| --- | --- | --- | --- |
+| HOME | Timed out for all three names | Timed out for all three names | Direct query to ns1 and recursive Cloudflare/Google queries succeeded |
+| RU-VMNANO | Timed out for all three names | Timed out for all three names | Direct queries to ns1–ns3 and recursive Cloudflare/Google queries succeeded |
+| VPSN | Timed out for all three names | Timed out for all three names | Recursive Cloudflare/Google queries succeeded; direct queries to ns1 also timed out |
+
+The tested names were `go.suvorovartem.ru CNAME`, `go.faustze.tech A`, and `go.faustze.ru A`. A, AAAA, and CNAME checks through ns1–ns3 and recursive Cloudflare/Google resolvers agree: target CNAME `faustze.github.io.` TTL 600; both legacy A records `77.91.74.182` TTL 600; no AAAA or legacy CNAME answers. Thus DNS record values are consistent wherever authoritative/recursive answers are available. ns4 remains unverified. Since VPSN cannot reach ns1 either while its recursive resolver queries work, that vantage also has a path/filtering issue to SpaceWeb authoritative DNS; HOME and RU-VMNANO can reach ns1–ns3 but not ns4.
+
+### Second target HTTPS check
+
+At 06:20:22 UTC, more than five minutes after the first successful check (06:10 UTC), `curl --noproxy '*' --resolve go.suvorovartem.ru:443:185.199.108.153 https://go.suvorovartem.ru/` returned HTTP 200 with TLS verify result 0. `openssl s_client` against the pinned GitHub Pages IPv4 with SNI and hostname verification reported subject `CN=go.suvorovartem.ru`, Let's Encrypt issuer, and `Verify return code: 0 (ok)`. This satisfies the two-check target HTTPS timing requirement. It does not override the unresolved ns4 authoritative check, so the cutover remains stopped.
+
+### Draft request for SpaceWeb support
+
+Prepared for the owner to submit; it has not been sent:
+
+> **Subject:** Please check authoritative DNS availability for ns4.spaceweb.ru
+>
+> Hello. Please check why `ns4.spaceweb.ru` (`89.111.166.50`) is not responding as an authoritative DNS server for our zones. On 2026-12-23 around 06:20 UTC, direct `dig -4` queries to the IP timed out over both UDP/53 and TCP/53 from HOME, RU-VMNANO, and VPSN. Each source used a direct route through its normal network interface, a literal resolver IP, and no HTTP proxy or local recursive resolver. Queries covered `go.suvorovartem.ru CNAME`, `go.faustze.tech A`, and `go.faustze.ru A`.
+>
+> As controls, HOME and RU-VMNANO can query SpaceWeb ns1–ns3 directly, and all three sources can query Cloudflare `1.1.1.1` and Google `8.8.8.8`. VPSN cannot query ns1 either, which may indicate a source-specific path/filter; however, ns4 also times out from HOME and RU-VMNANO where ns1–ns3 respond. The responding authorities and both public resolvers agree on: `go.suvorovartem.ru CNAME faustze.github.io.` TTL 600; `go.faustze.tech A 77.91.74.182` TTL 600; `go.faustze.ru A 77.91.74.182` TTL 600; no AAAA records for these hosts.
+>
+> Please confirm that ns4 is expected to serve these zones, check its UDP/TCP port 53 listener and any network ACL/rate-limit affecting external queries, and synchronize its zone data with ns1–ns3. We will repeat direct authoritative queries after your update. We have not changed DNS during this investigation.
+
+No Caddy change or post-cutover smoke was performed: the runbook requires agreement from every authoritative server. Keep PR #10 as Draft and Issue #7 open until ns4 answers consistently, the Caddy cutover succeeds, and the complete live smoke passes.
