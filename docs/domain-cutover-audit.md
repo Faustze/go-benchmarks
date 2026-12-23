@@ -91,3 +91,29 @@ The committed smoke script checks for each old hostname and both schemes:
 - Browser-only fragment checks: `#g-gogc` and `#g-metrics` must land on their matching glossary headings.
 
 The script is for post-cutover use only and has not been run against the current failing setup. It is syntax-checked locally as part of this PR's CI context.
+
+## Live preflight refresh — 2026-12-23 06:10 UTC
+
+This refresh was read-only. The starting worktree was clean; local `main` was synced to merged PR #9 commit `49848eaa9ea89f1db6689c7550a68bf8f82ee4c3` before recording these results. No DNS, Pages, Caddy, TLS, firewall, or production setting was changed.
+
+### DNS observations
+
+Direct queries for A, AAAA, and CNAME were made to all four listed SpaceWeb authoritative servers and to Cloudflare `1.1.1.1` and Google `8.8.8.8`:
+
+| Host | `ns1` | `ns2` | `ns3` | `ns4` | Cloudflare | Google |
+| --- | --- | --- | --- | --- | --- | --- |
+| `go.suvorovartem.ru` | CNAME `faustze.github.io.` TTL 600 | same | same | **timeout** | same | same |
+| `go.faustze.tech` | A `77.91.74.182` TTL 600 | same | same | **timeout** | same | same |
+| `go.faustze.ru` | A `77.91.74.182` TTL 600 | same | same | **timeout** | same | same |
+
+The two old hostnames had no AAAA or CNAME answer on the responding servers/resolvers. `ns4.spaceweb.ru` resolved to `89.111.166.50`, but queries to both the hostname and address timed out over UDP and TCP. Therefore, the three DNS records have converged on `ns1`–`ns3` and both public resolvers, but the runbook's requirement that **all four authoritative servers** agree cannot be confirmed. This is the current cutover blocker; ask SpaceWeb to restore/confirm `ns4` authoritative DNS service, then repeat the full record check. Do not infer an answer for `ns4` from the other servers.
+
+### HTTPS and old-host state
+
+- `curl https://go.suvorovartem.ru/` returned HTTP 200 with `ssl_verify_result=0`; `openssl s_client -verify_hostname go.suvorovartem.ru -verify_return_error` returned `Verify return code: 0 (ok)`. This is one passing target HTTPS check. The runbook still requires another passing check five minutes later and all DNS checks to agree.
+- HTTP on both old hostnames currently returns `308` to the same hostname's HTTPS URL. Direct HTTPS curl attempts for both returned TLS `internal error` and no HTTP response. Separate direct `openssl s_client` probes for both returned `Verify return code: 0 (ok)`, so the TLS observations are inconsistent across clients; old-host HTTPS must be rechecked during the eventual smoke. The requested direct 301 is not active.
+- The portfolio apex returned HTTPS 200. `www.suvorovartem.ru` returned a verified HTTPS 301 to the apex; the post-cutover smoke must follow it and confirm final 200.
+
+### Stop decision
+
+The cutover preflight did **not** pass because `ns4` is unreachable. Caddy was not deployed or reloaded, and `ops/caddy/smoke-go-domain-cutover.sh` was not run because it is the post-cutover smoke. Issue #7 remains open. Resume only after `ns4` responds authoritatively with the same records, the DNS answers remain consistent after TTL/cache convergence, and the new-domain HTTPS check passes twice at least five minutes apart. Then follow the existing unified cutover sequence and its TLS stop/rollback timers above.
